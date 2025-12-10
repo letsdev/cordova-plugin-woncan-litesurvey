@@ -88,6 +88,14 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
     }
 
+    @objc(disconnect:)
+    func disconnect(_ command: CDVInvokedUrlCommand) {
+        manager?.disconnect()
+        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+                                     messageAs: ["message": "disconnect called"])
+        self.commandDelegate.send(result, callbackId: command.callbackId)
+    }
+
     @objc(enableSimulation:)
     func enableSimulation(_ command: CDVInvokedUrlCommand) {
         let enabled = command.arguments[0] as? Bool ?? false
@@ -109,18 +117,16 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
 
     // ===== LiteSurveyManagerDelegate =====
 
-    func didConnectDevice(_ device: LiteSurveyDeviceInfoModel!) {
-        print("[LiteSurveyPlugin] didConnectDevice -> sending event to JS")
+    func deviceDidConnect(_ device: LiteSurveyDeviceInfoModel?) {
+        print("[LiteSurveyPlugin] deviceDidConnect -> sending event to JS")
         sendEvent(type: "deviceConnected", payload: [
-            "name": device.productName,
-            "serial": device.serialNumber
+            "name": device?.productName as Any,
+            "serial": device?.serialNumber as Any
         ])
     }
 
-    func didDisconnectDevice(_ device: LiteSurveyDeviceInfoModel!) {
-        sendEvent(type: "deviceDisconnected", payload: [
-            "name": device.productName
-        ])
+    func deviceDidDisconnect() {
+        sendEvent(type: "deviceDisconnected", payload: [:])
     }
 
     func didReceiveLocation(_ location: LiteSurveyLocationModel!) {

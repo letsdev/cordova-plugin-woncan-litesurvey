@@ -20,6 +20,10 @@ var LiteSurvey = {
   stopNtrip: function (success, error) {
     exec(success, error, 'LiteSurveyPlugin', 'stopNtrip', []);
   },
+
+  disconnect: function (success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'disconnect', []);
+  },
     
   setNtripConfig: function(config, success, error) {
     exec(success, error, "LiteSurveyPlugin", "setNtripConfig", [config]);

@@ -28,6 +28,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     private var liteSurveyInterface: LiteSurveyDeviceInterface?
     private var simulationTimer: Timer?
     weak var delegate: LiteSurveyManagerDelegate?
+    private var lastDeviceInfo: LiteSurveyDeviceInfoModel?
     
     override init() {
         super.init()
@@ -125,6 +126,12 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
             self.isNtripActive = false
         }
     }
+
+    // MARK: - Disconnect
+    func disconnect() {
+        print("[LiteSurveyManager] Disconnecting device")
+        liteSurveyInterface?.disconnect()
+    }
     
     private func ntripAccountModel(from account: NtripAccount) -> NtripAccountModel {
         let model = NtripAccountModel()
@@ -147,7 +154,8 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
                 ]
                 
                 if let first = fakeDevices.first {
-                    self.delegate?.didConnectDevice(first)
+                    self.lastDeviceInfo = first
+                    self.delegate?.deviceDidConnect(first)
                     self.startFakeLocationUpdates()
                 }
             }
@@ -171,26 +179,25 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     }
 
     // MARK: - LiteSurveyDeviceDelegate
-    func deviceDidConnect(_ device: LiteSurveyDeviceInfoModel!) {
-        print("[LiteSurveyManager] Device connected: \(device.productName)")
+    func deviceDidConnect() {
+        print("[LiteSurveyManager] Device connected")
         DispatchQueue.main.async {
-            self.selectedDevice = device
             self.status = .connected
             self.isUsingExternalGNSS = true
             
             if self.externalGnssEnabled {
-                self.startNtrip()
+                self.startNtrip();
             }
         }
-        delegate?.didConnectDevice(device)
     }
 
-    func deviceDidDisconnect(_ device: LiteSurveyDeviceInfoModel!) {
-        print("[LiteSurveyManager] Device disconnected: \(device.productName)")
+    func deviceDidDisconnect() {
+        print("[LiteSurveyManager] Device disconnected")
         DispatchQueue.main.async {
             self.status = .idle
             self.isUsingExternalGNSS = false
             self.selectedDevice = nil
+            self.lastDeviceInfo = nil
             self.devices.removeAll()
             self.locationDescription = "No location data"
             
@@ -199,7 +206,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
                 self.startScan()
             }
         }
-        delegate?.didDisconnectDevice(device)
+        delegate?.deviceDidDisconnect()
     }
 
     func didReceiveLocation(_ location: LiteSurveyLocationModel!) {
@@ -214,6 +221,15 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
             """
         }
         delegate?.didReceiveLocation(location)
+    }
+
+    func didReceiveDeviceInfo(_ deviceInfo: LiteSurveyDeviceInfoModel!) {
+        print("[LiteSurveyManager] Received device info: \(deviceInfo.productName)")
+        DispatchQueue.main.async {
+            self.selectedDevice = deviceInfo
+            self.lastDeviceInfo = deviceInfo
+            self.delegate?.deviceDidConnect(deviceInfo)
+        }
     }
 
     // MARK: - Simulation
@@ -231,9 +247,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     private func stopFakeScan() {
         simulationTimer?.invalidate()
         simulationTimer = nil
-        if let selected = selectedDevice {
-            deviceDidDisconnect(selected)
-        }
+        deviceDidDisconnect()
     }
     
     private func startFakeLocationUpdates() {
