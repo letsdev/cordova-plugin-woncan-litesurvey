@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin id="cordova-plugin-woncan-litesurvey"
+        version="1.0.0"
+        xmlns="http://apache.org/cordova/ns/plugins/1.0"
+        xmlns:ios="http://apache.org/cordova/ns/plugins/1.0/ios">
+
+  <name>Woncan LiteSurvey Plugin</name>
+  <description>Cordova plugin to access LiteSurvey SDK for GNSS devices</description>
+  <license>MIT</license>
+
+  <!-- JS API -->
+  <js-module src="www/litesurvey.js" name="LiteSurvey">
+    <clobbers target="LiteSurvey" />
+  </js-module>
+
+  <platform name="ios">
+        
+    <!-- Register as Cordova-Native-Plugin -->
+    <config-file target="config.xml" parent="/*">
+        <feature name="LiteSurveyPlugin">
+          <param name="ios-package" value="LiteSurveyPlugin" />
+        </feature>
+    </config-file>
+
+    <!-- Framework with Embed & Sign -->
+    <framework src="src/ios/LiteSurvey.framework" custom="true" embed="true" />
+
+    <!-- Swift-Code -->
+    <source-file src="src/ios/LiteSurveyCordovaPlugin.swift" />
+    <source-file src="src/ios/LiteSurveyManager.swift" />
+    <source-file src="src/ios/ScanStatus.swift" />
+    <source-file src="src/ios/NtripAccount.swift" />
+    <source-file src="src/ios/LiteSurveyManagerDelegate.swift" />
+
+    <!-- Bridging Header -->
+    <source-file src="src/ios/DisyExternalGPSApp-Bridging-Header.h" />
+
+    <!-- AppTransportSecurity for debug -->
+    <config-file target="*-Info.plist" parent="NSAppTransportSecurity">
+      <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+      </dict>
+    </config-file>
+
+    <!-- External Accessory Protocol -->
+    <config-file target="*-Info.plist" parent="UISupportedExternalAccessoryProtocols">
+      <array>
+        <string>com.woncan.data</string>
+      </array>
+    </config-file>
+
+    <!-- Background Modes -->
+    <config-file target="*-Info.plist" parent="UIBackgroundModes">
+      <array>
+        <string>external-accessory</string>
+      </array>
+    </config-file>
+    
+    <hook type="after_platform_add" src="hooks/after_platform_add/set-swift-version.js" />
+
+  </platform>
+</plugin>

@@ -1,0 +1,145 @@
+import Foundation
+import LiteSurvey
+import CoreLocation
+
+@objc(LiteSurveyPlugin)
+class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
+
+    var manager: LiteSurveyManager?
+    var eventCallbackId: String?
+
+    override func pluginInitialize() {
+        super.pluginInitialize()
+        print("[LiteSurveyPlugin] Initialized")
+        manager = LiteSurveyManager()
+        manager?.delegate = self
+    }
+
+    @objc(setSimulationMode:)
+    func setSimulationMode(_ command: CDVInvokedUrlCommand) {
+        let sim = command.arguments[0] as? Bool ?? false
+        manager?.isSimulationMode = sim
+
+        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+                                     messageAs: "Simulation mode set to \(sim)")
+        self.commandDelegate.send(result, callbackId: command.callbackId)
+    }
+
+    @objc(startScan:)
+    func startScan(_ command: CDVInvokedUrlCommand) {
+        manager?.startScan()
+        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+                                     messageAs: ["message": "scan started"])
+        self.commandDelegate.send(result, callbackId: command.callbackId)
+    }
+
+    @objc(stopScan:)
+    func stopScan(_ command: CDVInvokedUrlCommand) {
+        manager?.stopScan()
+        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+                                     messageAs: ["message": "scan stopped"])
+        self.commandDelegate.send(result, callbackId: command.callbackId)
+    }
+
+    @objc(setNtripConfig:)
+    func setNtripConfig(command: CDVInvokedUrlCommand) {
+        if let dict = command.arguments.first as? [String: Any] {
+            let config = NtripAccount(
+                address: dict["address"] as? String ?? "",
+                port: dict["port"] as? Int ?? 0,
+                mountpoint: dict["mountpoint"] as? String ?? "",
+                username: dict["username"] as? String ?? "",
+                password: dict["password"] as? String ?? ""
+            )
+            manager?.ntripAccount = config
+            manager?.saveNtripAccount()
+            self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
+        } else {
+            self.commandDelegate.send(CDVPluginResult(status: .error, messageAs: "Invalid config"), callbackId: command.callbackId)
+        }
+    }
+
+    @objc(getNtripConfig:)
+    func getNtripConfig(command: CDVInvokedUrlCommand) {
+        manager?.loadNtripAccount()
+        guard let config = manager?.ntripAccount else {
+            self.commandDelegate.send(CDVPluginResult(status: .error, messageAs: "No config"), callbackId: command.callbackId)
+            return
+        }
+        let dict: [String: Any] = [
+            "address": config.address,
+            "port": config.port,
+            "mountpoint": config.mountpoint,
+            "username": config.username,
+            "password": config.password
+        ]
+        self.commandDelegate.send(CDVPluginResult(status: .ok, messageAs: dict), callbackId: command.callbackId)
+    }
+
+    @objc(startNtrip:)
+    func startNtrip(command: CDVInvokedUrlCommand) {
+        manager?.startNtrip()
+        self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
+    }
+
+    @objc(stopNtrip:)
+    func stopNtrip(command: CDVInvokedUrlCommand) {
+        manager?.stopNtrip()
+        self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
+    }
+
+    @objc(enableSimulation:)
+    func enableSimulation(_ command: CDVInvokedUrlCommand) {
+        let enabled = command.arguments[0] as? Bool ?? false
+        manager?.isSimulationMode = enabled
+        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+                                     messageAs: "Simulation \(enabled)")
+        self.commandDelegate.send(result, callbackId: command.callbackId)
+    }
+
+    @objc(registerEventListener:)
+    func registerEventListener(_ command: CDVInvokedUrlCommand) {
+        print("[LiteSurveyPlugin] Event listener registered")
+        self.eventCallbackId = command.callbackId
+
+        let keepAliveResult = CDVPluginResult(status: CDVCommandStatus_NO_RESULT)
+        keepAliveResult?.setKeepCallbackAs(true)
+        self.commandDelegate.send(keepAliveResult, callbackId: command.callbackId)
+    }
+
+    // ===== LiteSurveyManagerDelegate =====
+
+    func didConnectDevice(_ device: LiteSurveyDeviceInfoModel!) {
+        print("[LiteSurveyPlugin] didConnectDevice -> sending event to JS")
+        sendEvent(type: "deviceConnected", payload: [
+            "name": device.productName,
+            "serial": device.serialNumber
+        ])
+    }
+
+    func didDisconnectDevice(_ device: LiteSurveyDeviceInfoModel!) {
+        sendEvent(type: "deviceDisconnected", payload: [
+            "name": device.productName
+        ])
+    }
+
+    func didReceiveLocation(_ location: LiteSurveyLocationModel!) {
+        sendEvent(type: "locationUpdate", payload: [
+            "latitude": location.coordinate.latitude,
+            "longitude": location.coordinate.longitude,
+            "altitude": location.altitude,
+            "accuracy": location.horizontalAccuracy
+        ])
+    }
+
+    private func sendEvent(type: String, payload: [String: Any]) {
+        guard let callbackId = self.eventCallbackId else { return }
+        var eventData = payload
+        eventData["type"] = type
+
+        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+                                     messageAs: eventData)
+        result?.setKeepCallbackAs(true)
+        self.commandDelegate.send(result, callbackId: callbackId)
+    }
+}

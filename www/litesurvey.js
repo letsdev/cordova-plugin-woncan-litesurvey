@@ -1,0 +1,41 @@
+var exec = require('cordova/exec');
+
+var LiteSurvey = {
+  setSimulationMode: function(sim, success, error) {
+    exec(success, error, "LiteSurveyPlugin", "setSimulationMode", [sim]);
+  },
+    
+  startScan: function (success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'startScan', []);
+  },
+
+  stopScan: function (success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'stopScan', []);
+  },
+
+  startNtrip: function (success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'startNtrip', []);
+  },
+
+  stopNtrip: function (success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'stopNtrip', []);
+  },
+    
+  setNtripConfig: function(config, success, error) {
+    exec(success, error, "LiteSurveyPlugin", "setNtripConfig", [config]);
+  },
+
+  getNtripConfig: function(success, error) {
+    exec(success, error, "LiteSurveyPlugin", "getNtripConfig", []);
+  },
+    
+  enableSimulation: function (enabled, success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'enableSimulation', [enabled]);
+  },
+
+  registerEventListener: function(callback) {
+    exec(callback, null, "LiteSurveyPlugin", "registerEventListener", []);
+  }
+};
+
+module.exports = LiteSurvey;
