@@ -232,6 +232,20 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         }
     }
 
+    func ntripConnectionStatusDidChange(_ ntripConnectionStatus: NtripConnectionStatus) {
+        print("[LiteSurveyManager] NTRIP connection status changed: \(ntripConnectionStatus.rawValue)")
+        DispatchQueue.main.async {
+            self.delegate?.ntripConnectionStatusDidChange(ntripConnectionStatus)
+        }
+    }
+
+    func ntripConnectionDidFailWithError(_ errorMessage: String) {
+        print("[LiteSurveyManager] NTRIP connection failed: \(errorMessage)")
+        DispatchQueue.main.async {
+            self.delegate?.ntripConnectionDidFail(errorMessage)
+        }
+    }
+
     // MARK: - Simulation
     private func createFakeDevice(named name: String) -> LiteSurveyDeviceInfoModel {
         let fakeDevice = LiteSurveyDeviceInfoModel()

@@ -134,7 +134,32 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
             "latitude": location.coordinate.latitude,
             "longitude": location.coordinate.longitude,
             "altitude": location.altitude,
-            "accuracy": location.horizontalAccuracy
+            "accuracy": location.horizontalAccuracy,
+            "fixStatusCode": location.fixStatus.rawValue,
+            "fixStatus": mapFixStatus(location.fixStatus),
+            "numSatsInUse": location.numSatsInUse,
+            "numSatsInView": location.numSatsInView,
+            "refStationId": location.refStationId,
+            "diffAgeSeconds": location.diffDataDelaySeconds,
+            "hdop": location.hdop,
+            "vdop": location.vdop,
+            "pdop": location.pdop,
+            "wgs84Altitude": location.wgs84Altitude,
+            "geoidalSeparation": location.geoidalSeparationMeters
+        ])
+    }
+
+    func ntripConnectionStatusDidChange(_ status: NtripConnectionStatus) {
+        sendEvent(type: "ntripStatus", payload: [
+            "status": mapNtripStatus(status),
+            "statusCode": status.rawValue
+        ])
+    }
+
+    func ntripConnectionDidFail(_ errorMessage: String) {
+        sendEvent(type: "ntripError", payload: [
+            "status": "failed",
+            "message": errorMessage
         ])
     }
 
@@ -147,5 +172,24 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
                                      messageAs: eventData)
         result?.setKeepCallbackAs(true)
         self.commandDelegate.send(result, callbackId: callbackId)
+    }
+
+    private func mapFixStatus(_ status: GnssFixStatus) -> String {
+        switch status.rawValue {
+        case 1: return "single"
+        case 2: return "dgnss"
+        case 4: return "rtk_fixed"
+        case 5: return "rtk_float"
+        default: return "unknown"
+        }
+    }
+
+    private func mapNtripStatus(_ status: NtripConnectionStatus) -> String {
+        switch status.rawValue {
+        case 0: return "success"
+        case 1: return "failed"
+        case 2: return "socket_closed"
+        default: return "unknown"
+        }
     }
 }
