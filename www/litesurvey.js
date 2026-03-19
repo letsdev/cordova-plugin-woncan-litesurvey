@@ -32,6 +32,10 @@ var LiteSurvey = {
   getNtripConfig: function(success, error) {
     exec(success, error, "LiteSurveyPlugin", "getNtripConfig", []);
   },
+
+  testNtripConnection: function(config, options, success, error) {
+    exec(success, error, "LiteSurveyPlugin", "testNtripConnection", [config, options || {}]);
+  },
     
   enableSimulation: function (enabled, success, error) {
     exec(success, error, 'LiteSurveyPlugin', 'enableSimulation', [enabled]);

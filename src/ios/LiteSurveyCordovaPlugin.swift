@@ -7,6 +7,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
 
     var manager: LiteSurveyManager?
     var eventCallbackId: String?
+    private var activeNtripConnectionTests: [String: NtripConnectionTester] = [:]
 
     override func pluginInitialize() {
         super.pluginInitialize()
@@ -44,13 +45,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
     @objc(setNtripConfig:)
     func setNtripConfig(command: CDVInvokedUrlCommand) {
         if let dict = command.arguments.first as? [String: Any] {
-            let config = NtripAccount(
-                address: dict["address"] as? String ?? "",
-                port: dict["port"] as? Int ?? 0,
-                mountpoint: dict["mountpoint"] as? String ?? "",
-                username: dict["username"] as? String ?? "",
-                password: dict["password"] as? String ?? ""
-            )
+            let config = ntripAccount(from: dict)
             manager?.ntripAccount = config
             manager?.saveNtripAccount()
             self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
@@ -80,6 +75,37 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
     func startNtrip(command: CDVInvokedUrlCommand) {
         manager?.startNtrip()
         self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
+    }
+
+    @objc(testNtripConnection:)
+    func testNtripConnection(command: CDVInvokedUrlCommand) {
+        guard let dict = command.arguments.first as? [String: Any] else {
+            self.commandDelegate.send(
+                CDVPluginResult(status: .error, messageAs: [
+                    "ok": false,
+                    "stage": "config",
+                    "message": "Invalid config"
+                ]),
+                callbackId: command.callbackId
+            )
+            return
+        }
+
+        let config = ntripAccount(from: dict)
+        let options = command.arguments.count > 1 ? command.arguments[1] as? [String: Any] : nil
+        let tester = NtripConnectionTester()
+        activeNtripConnectionTests[command.callbackId] = tester
+
+        tester.testConnection(config: config, options: options) { [weak self] result, ok in
+            guard let self else { return }
+
+            let pluginResult = CDVPluginResult(
+                status: ok ? .ok : .error,
+                messageAs: result
+            )
+            self.commandDelegate.send(pluginResult, callbackId: command.callbackId)
+            self.activeNtripConnectionTests.removeValue(forKey: command.callbackId)
+        }
     }
 
     @objc(stopNtrip:)
@@ -191,5 +217,17 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         case 2: return "socket_closed"
         default: return "unknown"
         }
+    }
+
+    private func ntripAccount(from dict: [String: Any]) -> NtripAccount {
+        let port = (dict["port"] as? NSNumber)?.intValue ?? (dict["port"] as? Int ?? 0)
+
+        return NtripAccount(
+            address: dict["address"] as? String ?? "",
+            port: port,
+            mountpoint: dict["mountpoint"] as? String ?? "",
+            username: dict["username"] as? String ?? "",
+            password: dict["password"] as? String ?? ""
+        )
     }
 }

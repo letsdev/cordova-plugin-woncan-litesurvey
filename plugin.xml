@@ -30,6 +30,7 @@
     <source-file src="src/ios/LiteSurveyManager.swift" />
     <source-file src="src/ios/ScanStatus.swift" />
     <source-file src="src/ios/NtripAccount.swift" />
+    <source-file src="src/ios/NtripConnectionTester.swift" />
     <source-file src="src/ios/LiteSurveyManagerDelegate.swift" />
 
     <!-- Bridging Header -->
