@@ -24,6 +24,16 @@ var LiteSurvey = {
   disconnect: function (success, error) {
     exec(success, error, 'LiteSurveyPlugin', 'disconnect', []);
   },
+
+  /** Accessories currently connected at system level (ExternalAccessory), diagnostics only. */
+  getConnectedAccessories: function (success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'getConnectedAccessories', []);
+  },
+
+  /** Native counters of the current/last GNSS session, diagnostics only. */
+  getDiagnostics: function (success, error) {
+    exec(success, error, 'LiteSurveyPlugin', 'getDiagnostics', []);
+  },
     
   setNtripConfig: function(config, success, error) {
     exec(success, error, "LiteSurveyPlugin", "setNtripConfig", [config]);

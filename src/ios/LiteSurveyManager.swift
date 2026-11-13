@@ -3,6 +3,11 @@ import CoreLocation
 import LiteSurvey
 import UIKit
 
+/// Thin wrapper around the Woncan LiteSurvey SDK.
+///
+/// Deliberately contains no business logic of its own: it forwards the SDK delegate
+/// callbacks to `LiteSurveyManagerDelegate` and adds diagnostics (log forwarding and
+/// counters) so the app can analyse connection behaviour from its own log file.
 class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     
     @Published var devices: [LiteSurveyDeviceInfoModel] = []
@@ -14,7 +19,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     @Published var isNtripActive: Bool = false
     @Published var externalGnssEnabled: Bool = false {
         didSet {
-            print("[LiteSurveyManager] externalGnssEnabled changed to \(externalGnssEnabled)")
+            log("info", "externalGnssEnabled changed to \(externalGnssEnabled)")
             if !externalGnssEnabled {
                 stopNtrip()
                 isUsingExternalGNSS = false
@@ -29,21 +34,63 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     private var simulationTimer: Timer?
     weak var delegate: LiteSurveyManagerDelegate?
     private var lastDeviceInfo: LiteSurveyDeviceInfoModel?
+
+    /// Receives every native log line (level, message) so the plugin can forward it to JS.
+    var logHandler: ((String, String) -> Void)?
+
+    // MARK: - Diagnostics counters (reset on every SDK deviceDidConnect)
+    private(set) var sdkConnectCount = 0
+    private(set) var sdkDisconnectCount = 0
+    private(set) var deviceInfoCount = 0
+    private(set) var locationCount = 0
+    private(set) var nmeaCount = 0
+    private(set) var ntripStartCount = 0
+    private(set) var ntripStopCount = 0
+    private var lastFixStatus: GnssFixStatus = .unknown
+    private var lastBatteryLevel: Int = -1
+    private var sessionStartedAt: Date?
     
     override init() {
         super.init()
-        print("[LiteSurveyManager] Initialized")
         liteSurveyInterface = LiteSurveyDeviceInterface(delegate: self)
+        log("info", "Initialized, SDK interface created")
         
         ensureInitialNtripConfig()
         loadNtripAccount()
+    }
+
+    // MARK: - Logging
+
+    func log(_ level: String, _ message: String) {
+        print("[LiteSurveyManager][\(level.uppercased())] \(message)")
+        logHandler?(level, message)
+    }
+
+    private func elapsedSessionMs() -> Int {
+        guard let start = sessionStartedAt else { return -1 }
+        return Int(Date().timeIntervalSince(start) * 1000)
+    }
+
+    var diagnosticsSnapshot: [String: Any] {
+        return [
+            "sdkConnectCount": sdkConnectCount,
+            "sdkDisconnectCount": sdkDisconnectCount,
+            "deviceInfoCount": deviceInfoCount,
+            "locationCount": locationCount,
+            "nmeaCount": nmeaCount,
+            "ntripStartCount": ntripStartCount,
+            "ntripStopCount": ntripStopCount,
+            "sessionElapsedMs": elapsedSessionMs(),
+            "isNtripActive": isNtripActive,
+            "status": status.rawValue
+        ]
     }
     
     // MARK: - Copy initial config from Bundle to Documents (only if missing)
     private func ensureInitialNtripConfig() {
         let filename = "ntrip_config.json"
         guard let docsUrl = getDocumentsDirectory()?.appendingPathComponent(filename) else {
-            print("[LiteSurveyManager] Documents directory not found")
+            log("warn", "Documents directory not found")
             return
         }
         
@@ -51,15 +98,15 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
             if let bundleUrl = Bundle.main.url(forResource: "ntrip_config", withExtension: "json") {
                 do {
                     try FileManager.default.copyItem(at: bundleUrl, to: docsUrl)
-                    print("[LiteSurveyManager] Initial NTRIP config copied from Bundle to Documents")
+                    log("info", "Initial NTRIP config copied from Bundle to Documents")
                 } catch {
-                    print("[LiteSurveyManager] Failed to copy config from Bundle: \(error)")
+                    log("error", "Failed to copy config from Bundle: \(error)")
                 }
             } else {
-                print("[LiteSurveyManager] No ntrip_config.json found in Bundle")
+                log("debug", "No ntrip_config.json found in Bundle")
             }
         } else {
-            print("[LiteSurveyManager] NTRIP config already exists in Documents")
+            log("debug", "NTRIP config already exists in Documents")
         }
     }
     
@@ -67,12 +114,12 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     func loadNtripAccount() {
         let filename = "ntrip_config.json"
         guard let url = getDocumentsDirectory()?.appendingPathComponent(filename) else {
-            print("[LiteSurveyManager] Documents directory not found")
+            log("warn", "Documents directory not found")
             return
         }
         
         guard FileManager.default.fileExists(atPath: url.path) else {
-            print("[LiteSurveyManager] No existing NTRIP config found in Documents")
+            log("debug", "No existing NTRIP config found in Documents")
             return
         }
         
@@ -80,9 +127,9 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
             let data = try Data(contentsOf: url)
             let loadedAccount = try JSONDecoder().decode(NtripAccount.self, from: data)
             self.ntripAccount = loadedAccount
-            print("[LiteSurveyManager] NTRIP account loaded from Documents")
+            log("debug", "NTRIP account loaded from Documents: \(describe(loadedAccount))")
         } catch {
-            print("[LiteSurveyManager] Failed to load or decode NTRIP account: \(error)")
+            log("error", "Failed to load or decode NTRIP account: \(error)")
         }
     }
     
@@ -90,37 +137,52 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     func saveNtripAccount() {
         let filename = "ntrip_config.json"
         guard let url = getDocumentsDirectory()?.appendingPathComponent(filename) else {
-            print("[LiteSurveyManager] Documents directory not found")
+            log("warn", "Documents directory not found")
             return
         }
         
         do {
             let data = try JSONEncoder().encode(ntripAccount)
             try data.write(to: url)
-            print("[LiteSurveyManager] NTRIP account saved at \(url.path)")
+            log("debug", "NTRIP account saved: \(describe(ntripAccount))")
         } catch {
-            print("[LiteSurveyManager] Failed to save NTRIP account: \(error)")
+            log("error", "Failed to save NTRIP account: \(error)")
         }
     }
     
     private func getDocumentsDirectory() -> URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
     }
+
+    /// Account description without the password, safe for log files.
+    private func describe(_ account: NtripAccount) -> String {
+        return "\(account.address):\(account.port)/\(account.mountpoint) user=\(account.username)"
+    }
     
     // MARK: - External GNSS Handling
     
-    func startNtrip() {
-        print("[LiteSurveyManager] Starting NTRIP connection to \(ntripAccount.address):\(ntripAccount.port)")
-        guard !ntripAccount.address.isEmpty else { return }
+    /// Returns false when no request was sent to the SDK (incomplete configuration),
+    /// so the caller can report the failure instead of waiting for a status callback.
+    @discardableResult
+    func startNtrip() -> Bool {
+        ntripStartCount += 1
+        log("info", "startNtrip #\(ntripStartCount) -> \(describe(ntripAccount)) "
+            + "(status=\(status.rawValue), isNtripActive=\(isNtripActive), sessionElapsedMs=\(elapsedSessionMs()))")
+        guard !ntripAccount.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            log("warn", "startNtrip ignored: NTRIP address is empty")
+            return false
+        }
         let accountModel = ntripAccountModel(from: ntripAccount)
         liteSurveyInterface?.startNtripConnection(accountModel, transmitNmeaPosition: true)
         DispatchQueue.main.async {
             self.isNtripActive = true
         }
+        return true
     }
     
     func stopNtrip() {
-        print("[LiteSurveyManager] Stopping NTRIP connection")
+        ntripStopCount += 1
+        log("info", "stopNtrip #\(ntripStopCount) (status=\(status.rawValue), isNtripActive=\(isNtripActive))")
         liteSurveyInterface?.stopNtripConnection()
         DispatchQueue.main.async {
             self.isNtripActive = false
@@ -129,7 +191,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
 
     // MARK: - Disconnect
     func disconnect() {
-        print("[LiteSurveyManager] Disconnecting device")
+        log("info", "disconnect requested (status=\(status.rawValue), sessionElapsedMs=\(elapsedSessionMs()))")
         liteSurveyInterface?.disconnect()
     }
     
@@ -145,7 +207,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     
     // MARK: - Scan & Connect
     func startScan() {
-        print("[LiteSurveyManager] Starting device scan")
+        log("info", "startScan requested (status=\(status.rawValue), simulation=\(isSimulationMode))")
         if isSimulationMode {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 let fakeDevices = [
@@ -155,7 +217,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
                 
                 if let first = fakeDevices.first {
                     self.lastDeviceInfo = first
-                    self.delegate?.deviceDidConnect(first)
+                    self.delegate?.deviceDidConnect(first, deviceInfoCount: 1)
                     self.startFakeLocationUpdates()
                 }
             }
@@ -168,9 +230,12 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     }
     
     func stopScan() {
-        print("[LiteSurveyManager] Stopping scan")
-        // simulation mode
-        stopFakeScan()
+        log("info", "stopScan requested (status=\(status.rawValue)) - note: the SDK has no stop API, only local state is reset")
+        // Simulation mode only: ending the fake session reports a disconnect. Outside of
+        // simulation this must not happen, a cancelled scan never had a session.
+        if isSimulationMode || simulationTimer != nil {
+            stopFakeScan()
+        }
         
         // real mode
         status = .idle
@@ -180,7 +245,13 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
 
     // MARK: - LiteSurveyDeviceDelegate
     func deviceDidConnect() {
-        print("[LiteSurveyManager] Device connected")
+        sdkConnectCount += 1
+        sessionStartedAt = Date()
+        deviceInfoCount = 0
+        locationCount = 0
+        nmeaCount = 0
+        lastFixStatus = .unknown
+        log("info", "SDK deviceDidConnect #\(sdkConnectCount) (previous status=\(status.rawValue))")
         DispatchQueue.main.async {
             self.status = .connected
             self.isUsingExternalGNSS = true
@@ -189,10 +260,13 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
                 self.startNtrip();
             }
         }
+        delegate?.sdkDeviceDidConnect(connectCount: sdkConnectCount)
     }
 
     func deviceDidDisconnect() {
-        print("[LiteSurveyManager] Device disconnected")
+        sdkDisconnectCount += 1
+        log("info", "SDK deviceDidDisconnect #\(sdkDisconnectCount) after \(elapsedSessionMs()) ms "
+            + "(status=\(status.rawValue), isNtripActive=\(isNtripActive), locations=\(locationCount), nmea=\(nmeaCount))")
         DispatchQueue.main.async {
             self.status = .idle
             self.isUsingExternalGNSS = false
@@ -202,15 +276,24 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
             self.locationDescription = "No location data"
             
             if self.externalGnssEnabled {
-                print("[LiteSurveyManager] External GNSS still enabled → restarting scan for reconnection...")
+                self.log("info", "External GNSS still enabled -> restarting scan for reconnection")
                 self.startScan()
             }
         }
-        delegate?.deviceDidDisconnect()
+        delegate?.deviceDidDisconnect(diagnostics: diagnosticsSnapshot)
     }
 
     func didReceiveLocation(_ location: LiteSurveyLocationModel!) {
-        print("[LiteSurveyManager] Location update: lat \(location.coordinate.latitude), lon \(location.coordinate.longitude)")
+        locationCount += 1
+        if location.fixStatus != lastFixStatus {
+            log("debug", "Fix status changed \(lastFixStatus.rawValue) -> \(location.fixStatus.rawValue) "
+                + "at location #\(locationCount), accuracy=\(location.horizontalAccuracy) m, "
+                + "satsInUse=\(location.numSatsInUse), diffAge=\(location.diffDataDelaySeconds) s, refStation=\(location.refStationId)")
+            lastFixStatus = location.fixStatus
+        } else if locationCount == 1 || locationCount % 60 == 0 {
+            log("debug", "Location #\(locationCount): fix=\(location.fixStatus.rawValue), accuracy=\(location.horizontalAccuracy) m, "
+                + "satsInUse=\(location.numSatsInUse), diffAge=\(location.diffDataDelaySeconds) s")
+        }
         DispatchQueue.main.async {
             self.locationDescription = """
             [\(self.isSimulationMode ? "SIMULATION" : "REAL DEVICE"): \(self.selectedDevice?.productName ?? "Unknown")]
@@ -224,23 +307,42 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     }
 
     func didReceiveDeviceInfo(_ deviceInfo: LiteSurveyDeviceInfoModel!) {
-        print("[LiteSurveyManager] Received device info: \(deviceInfo.productName)")
+        deviceInfoCount += 1
+        log("info", "SDK didReceiveDeviceInfo #\(deviceInfoCount) in this session: "
+            + "product=\(deviceInfo.productName), model=\(deviceInfo.deviceModel), id=\(deviceInfo.deviceId), "
+            + "serial=\(deviceInfo.serialNumber), firmware=\(deviceInfo.firmwareVersion), hardware=\(deviceInfo.hardwareVersion)")
         DispatchQueue.main.async {
             self.selectedDevice = deviceInfo
             self.lastDeviceInfo = deviceInfo
-            self.delegate?.deviceDidConnect(deviceInfo)
+            self.delegate?.deviceDidConnect(deviceInfo, deviceInfoCount: self.deviceInfoCount)
         }
     }
 
+    func didReceiveNmeaMessage(_ nmeaMessage: String!) {
+        nmeaCount += 1
+        if nmeaCount == 1 || nmeaCount % 500 == 0 {
+            log("debug", "NMEA message #\(nmeaCount) received (sessionElapsedMs=\(elapsedSessionMs()))")
+        }
+    }
+
+    func didReceiveBatteryInfo(_ batteryInfo: BatteryInfoModel!) {
+        // Reported every few seconds; only changes of the charge level are worth an INFO line.
+        let level = Int(batteryInfo.percentageRemaining)
+        let changed = level != lastBatteryLevel
+        lastBatteryLevel = level
+        log(changed ? "info" : "debug", "Battery: \(batteryInfo.percentageRemaining)% charger=\(batteryInfo.chargerConnected) charging=\(batteryInfo.isCharging)")
+    }
+
     func ntripConnectionStatusDidChange(_ ntripConnectionStatus: NtripConnectionStatus) {
-        print("[LiteSurveyManager] NTRIP connection status changed: \(ntripConnectionStatus.rawValue)")
+        log("debug", "SDK ntripConnectionStatusDidChange: \(ntripConnectionStatus.rawValue) "
+            + "(sessionElapsedMs=\(elapsedSessionMs()), ntripStarts=\(ntripStartCount), ntripStops=\(ntripStopCount))")
         DispatchQueue.main.async {
             self.delegate?.ntripConnectionStatusDidChange(ntripConnectionStatus)
         }
     }
 
     func ntripConnectionDidFailWithError(_ errorMessage: String) {
-        print("[LiteSurveyManager] NTRIP connection failed: \(errorMessage)")
+        log("error", "SDK ntripConnectionDidFailWithError: \(errorMessage) (sessionElapsedMs=\(elapsedSessionMs()))")
         DispatchQueue.main.async {
             self.delegate?.ntripConnectionDidFail(errorMessage)
         }

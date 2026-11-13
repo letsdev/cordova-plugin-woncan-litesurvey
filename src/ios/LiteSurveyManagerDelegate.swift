@@ -1,8 +1,11 @@
 import LiteSurvey
 
 protocol LiteSurveyManagerDelegate: AnyObject {
-    func deviceDidConnect(_ device: LiteSurveyDeviceInfoModel?)
-    func deviceDidDisconnect()
+    /// Raw SDK `deviceDidConnect` callback, before any device info is available.
+    func sdkDeviceDidConnect(connectCount: Int)
+    /// SDK `didReceiveDeviceInfo` callback; `deviceInfoCount` counts deliveries within the current session.
+    func deviceDidConnect(_ device: LiteSurveyDeviceInfoModel?, deviceInfoCount: Int)
+    func deviceDidDisconnect(diagnostics: [String: Any])
     func didReceiveLocation(_ location: LiteSurveyLocationModel!)
     func ntripConnectionStatusDidChange(_ status: NtripConnectionStatus)
     func ntripConnectionDidFail(_ errorMessage: String)

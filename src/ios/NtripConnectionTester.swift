@@ -29,6 +29,12 @@ final class NtripConnectionTester {
     private var requestSent = false
     private var didComplete = false
     private var bytesReceived = 0
+    private var acceptedWorkItem: DispatchWorkItem?
+
+    /// How long to wait for correction bytes once the caster has accepted the request.
+    /// The login is what the test is about; a caster that accepts but stays silent
+    /// (e.g. a VRS mount point without a usable rover position) still counts as reachable.
+    private static let streamGraceMs = 3000
 
     func testConnection(
         config: NtripAccount,
@@ -253,12 +259,25 @@ final class NtripConnectionTester {
         }
 
         headersBuffer.append(data)
-        guard let separatorRange = headersBuffer.range(of: Data("\r\n\r\n".utf8)) else {
+
+        // NTRIP 1.0 casters answer with a single status line ("ICY 200 OK\r\n") and start the
+        // binary stream right after it; only HTTP-style answers end their header with an empty line.
+        let isIcyResponse = headersBuffer.starts(with: Data("ICY".utf8))
+        let separator = Data((isIcyResponse ? "\r\n" : "\r\n\r\n").utf8)
+        guard let separatorRange = headersBuffer.range(of: separator) else {
             return
         }
 
         let headerData = headersBuffer.subdata(in: headersBuffer.startIndex..<separatorRange.lowerBound)
-        let bodyStartIndex = separatorRange.upperBound
+        var bodyStartIndex = separatorRange.upperBound
+        if isIcyResponse {
+            // Some casters still send the empty line; it is not part of the stream.
+            let extraLineBreak = Data("\r\n".utf8)
+            if headersBuffer.count >= bodyStartIndex + extraLineBreak.count,
+               headersBuffer.subdata(in: bodyStartIndex..<(bodyStartIndex + extraLineBreak.count)) == extraLineBreak {
+                bodyStartIndex += extraLineBreak.count
+            }
+        }
         let bodyData = headersBuffer.count > bodyStartIndex
             ? headersBuffer.subdata(in: bodyStartIndex..<headersBuffer.endIndex)
             : Data()
@@ -288,7 +307,20 @@ final class NtripConnectionTester {
                 ok: true,
                 extra: ["bytesReceived": bytesReceived]
             )
+            return
         }
+
+        // Accepted by the caster. Give the stream a moment to start, then report success either way.
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.finish(
+                stage: "accepted",
+                message: "NTRIP caster accepted the request",
+                ok: true,
+                extra: ["bytesReceived": 0]
+            )
+        }
+        acceptedWorkItem = workItem
+        queue.asyncAfter(deadline: .now() + .milliseconds(NtripConnectionTester.streamGraceMs), execute: workItem)
     }
 
     private func evaluateHeaderResponse(_ headerText: String, bodyData: Data) -> (ok: Bool, stage: String, message: String) {
@@ -365,6 +397,8 @@ final class NtripConnectionTester {
         didComplete = true
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
+        acceptedWorkItem?.cancel()
+        acceptedWorkItem = nil
         connection?.cancel()
 
         var result: [String: Any] = [
