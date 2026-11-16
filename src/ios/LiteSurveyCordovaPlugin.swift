@@ -351,6 +351,18 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         ])
     }
 
+    func didReceiveSatelliteInfo(_ satellites: [[String: Any]]) {
+        sendEvent(type: "satelliteInfo", payload: ["satellites": satellites])
+    }
+
+    func didReceiveBatteryInfo(level: Int, chargerConnected: Bool, isCharging: Bool) {
+        sendEvent(type: "batteryInfo", payload: [
+            "level": level,
+            "chargerConnected": chargerConnected,
+            "isCharging": isCharging
+        ])
+    }
+
     func ntripConnectionStatusDidChange(_ status: NtripConnectionStatus) {
         sendEvent(type: "ntripStatus", payload: [
             "status": mapNtripStatus(status),

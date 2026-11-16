@@ -7,6 +7,9 @@ protocol LiteSurveyManagerDelegate: AnyObject {
     func deviceDidConnect(_ device: LiteSurveyDeviceInfoModel?, deviceInfoCount: Int)
     func deviceDidDisconnect(diagnostics: [String: Any])
     func didReceiveLocation(_ location: LiteSurveyLocationModel!)
+    /// Throttled snapshot of all tracked satellites (system, id, used, azimuth, elevation, signals with C/N0).
+    func didReceiveSatelliteInfo(_ satellites: [[String: Any]])
+    func didReceiveBatteryInfo(level: Int, chargerConnected: Bool, isCharging: Bool)
     func ntripConnectionStatusDidChange(_ status: NtripConnectionStatus)
     func ntripConnectionDidFail(_ errorMessage: String)
 }

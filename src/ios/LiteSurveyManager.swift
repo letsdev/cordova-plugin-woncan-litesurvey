@@ -48,6 +48,10 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     private(set) var ntripStopCount = 0
     private var lastFixStatus: GnssFixStatus = .unknown
     private var lastBatteryLevel: Int = -1
+    private var lastSatelliteLogAt: Date?
+    private var lastSatelliteEventAt: Date?
+    private static let satelliteEventInterval: TimeInterval = 2
+    private static let satelliteLogInterval: TimeInterval = 10
     private var sessionStartedAt: Date?
     
     override init() {
@@ -251,6 +255,8 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         locationCount = 0
         nmeaCount = 0
         lastFixStatus = .unknown
+        lastSatelliteLogAt = nil
+        lastSatelliteEventAt = nil
         log("info", "SDK deviceDidConnect #\(sdkConnectCount) (previous status=\(status.rawValue))")
         DispatchQueue.main.async {
             self.status = .connected
@@ -325,12 +331,80 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         }
     }
 
+    func didReceiveSatelliteInfo(_ satelliteInfoList: [SatelliteInfoModel]) {
+        // Reported about once per second; a snapshot every few seconds is enough to judge signal quality.
+        let now = Date()
+        if lastSatelliteEventAt == nil || now.timeIntervalSince(lastSatelliteEventAt!) >= LiteSurveyManager.satelliteEventInterval {
+            lastSatelliteEventAt = now
+            let satellites: [[String: Any]] = satelliteInfoList.map { satellite in
+                let signals: [[String: Any]] = (satellite.signalList as? [SignalInfoModel] ?? []).map {
+                    ["id": Int($0.gsvSignalId), "name": $0.signalName, "cn0": Double($0.cn0DbHz)]
+                }
+                return [
+                    "system": LiteSurveyManager.systemName(satellite.system.rawValue),
+                    "id": Int(satellite.satelliteId),
+                    "used": satellite.usedInFix,
+                    "azimuth": Double(satellite.azimuthDegrees),
+                    "elevation": Double(satellite.elevationDegrees),
+                    "signals": signals
+                ]
+            }
+            DispatchQueue.main.async {
+                self.delegate?.didReceiveSatelliteInfo(satellites)
+            }
+        }
+        if let last = lastSatelliteLogAt, now.timeIntervalSince(last) < LiteSurveyManager.satelliteLogInterval {
+            return
+        }
+        lastSatelliteLogAt = now
+
+        let usedCount = satelliteInfoList.filter { $0.usedInFix }.count
+        log("info", "Satellites: \(satelliteInfoList.count) in view, \(usedCount) used in fix "
+            + "(fix=\(lastFixStatus.rawValue), sessionElapsedMs=\(elapsedSessionMs()))")
+
+        // One line per constellation: id, '*' if used in fix, azimuth/elevation, C/N0 in dBHz per signal.
+        let grouped = Dictionary(grouping: satelliteInfoList, by: { $0.system.rawValue })
+        for systemRaw in grouped.keys.sorted() {
+            guard let satellites = grouped[systemRaw] else { continue }
+            let entries = satellites
+                .sorted { $0.satelliteId < $1.satelliteId }
+                .map { satellite -> String in
+                    let signals = (satellite.signalList as? [SignalInfoModel] ?? [])
+                        .map { "\($0.signalName.isEmpty ? "sig\($0.gsvSignalId)" : $0.signalName)=\(String(format: "%.0f", $0.cn0DbHz))" }
+                        .joined(separator: ",")
+                    return "\(satellite.satelliteId)\(satellite.usedInFix ? "*" : "") "
+                        + "az\(String(format: "%.0f", satellite.azimuthDegrees)) "
+                        + "el\(String(format: "%.0f", satellite.elevationDegrees)) [\(signals)]"
+                }
+            let usedInSystem = satellites.filter { $0.usedInFix }.count
+            log("info", "Sat \(LiteSurveyManager.systemName(systemRaw)) \(usedInSystem)/\(satellites.count): "
+                + entries.joined(separator: "; "))
+        }
+    }
+
+    private static func systemName(_ rawValue: UInt) -> String {
+        // Order as declared in SatelliteInfoModel.h (GnssSystem).
+        switch rawValue {
+        case 0: return "GPS"
+        case 1: return "GLO"
+        case 2: return "GAL"
+        case 3: return "QZSS"
+        case 4: return "BDS"
+        default: return "SYS\(rawValue)"
+        }
+    }
+
     func didReceiveBatteryInfo(_ batteryInfo: BatteryInfoModel!) {
         // Reported every few seconds; only changes of the charge level are worth an INFO line.
         let level = Int(batteryInfo.percentageRemaining)
         let changed = level != lastBatteryLevel
         lastBatteryLevel = level
         log(changed ? "info" : "debug", "Battery: \(batteryInfo.percentageRemaining)% charger=\(batteryInfo.chargerConnected) charging=\(batteryInfo.isCharging)")
+        let chargerConnected = batteryInfo.chargerConnected
+        let isCharging = batteryInfo.isCharging
+        DispatchQueue.main.async {
+            self.delegate?.didReceiveBatteryInfo(level: level, chargerConnected: chargerConnected, isCharging: isCharging)
+        }
     }
 
     func ntripConnectionStatusDidChange(_ ntripConnectionStatus: NtripConnectionStatus) {
