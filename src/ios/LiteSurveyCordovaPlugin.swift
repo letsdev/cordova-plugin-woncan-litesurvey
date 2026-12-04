@@ -146,7 +146,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         let sim = command.arguments[0] as? Bool ?? false
         manager?.isSimulationMode = sim
 
-        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+        let result = CDVPluginResult(status: .ok,
                                      messageAs: "Simulation mode set to \(sim)")
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
@@ -159,7 +159,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         nativeLog("debug", "startScan #\(scanRequestCount): woncan accessory known to system=\(woncanConnected), "
             + "connected accessories: \(describeAccessories(accessories))")
         manager?.startScan()
-        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+        let result = CDVPluginResult(status: .ok,
                                      messageAs: [
                                         "message": "scan started",
                                         "scanRequestCount": scanRequestCount,
@@ -172,14 +172,14 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
     @objc(stopScan:)
     func stopScan(_ command: CDVInvokedUrlCommand) {
         manager?.stopScan()
-        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+        let result = CDVPluginResult(status: .ok,
                                      messageAs: ["message": "scan stopped"])
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
 
     @objc(getConnectedAccessories:)
     func getConnectedAccessories(_ command: CDVInvokedUrlCommand) {
-        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+        let result = CDVPluginResult(status: .ok,
                                      messageAs: connectedAccessories().map(describe))
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
@@ -189,7 +189,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         var diagnostics = manager?.diagnosticsSnapshot ?? [:]
         diagnostics["scanRequestCount"] = scanRequestCount
         diagnostics["connectedAccessories"] = connectedAccessories().map(describe)
-        let result = CDVPluginResult(status: CDVCommandStatus_OK, messageAs: diagnostics)
+        let result = CDVPluginResult(status: .ok, messageAs: diagnostics)
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
 
@@ -274,7 +274,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
     @objc(disconnect:)
     func disconnect(_ command: CDVInvokedUrlCommand) {
         manager?.disconnect()
-        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+        let result = CDVPluginResult(status: .ok,
                                      messageAs: ["message": "disconnect called"])
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
@@ -283,7 +283,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
     func enableSimulation(_ command: CDVInvokedUrlCommand) {
         let enabled = command.arguments[0] as? Bool ?? false
         manager?.isSimulationMode = enabled
-        let result = CDVPluginResult(status: CDVCommandStatus_OK,
+        let result = CDVPluginResult(status: .ok,
                                      messageAs: "Simulation \(enabled)")
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
@@ -292,8 +292,10 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
     func registerEventListener(_ command: CDVInvokedUrlCommand) {
         self.eventCallbackId = command.callbackId
 
-        let keepAliveResult = CDVPluginResult(status: CDVCommandStatus_NO_RESULT)
-        keepAliveResult?.setKeepCallbackAs(true)
+        // Explicit type: the initializer returns an implicitly unwrapped optional with
+        // cordova-ios 7 and a non-optional with cordova-ios 8; this compiles with both.
+        let keepAliveResult: CDVPluginResult = CDVPluginResult(status: .noResult)
+        keepAliveResult.setKeepCallbackAs(true)
         self.commandDelegate.send(keepAliveResult, callbackId: command.callbackId)
 
         let buffered = pendingLogEvents
@@ -382,9 +384,9 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         var eventData = payload
         eventData["type"] = type
 
-        let result = CDVPluginResult(status: CDVCommandStatus_OK,
-                                     messageAs: eventData)
-        result?.setKeepCallbackAs(true)
+        let result: CDVPluginResult = CDVPluginResult(status: .ok,
+                                                      messageAs: eventData)
+        result.setKeepCallbackAs(true)
         self.commandDelegate.send(result, callbackId: callbackId)
     }
 
