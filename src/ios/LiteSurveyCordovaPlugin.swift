@@ -3,6 +3,7 @@ import Foundation
 #if canImport(LiteSurvey)
 import LiteSurvey
 import ExternalAccessory
+import UIKit
 
 @objc(LiteSurveyPlugin)
 class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
@@ -148,6 +149,7 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         let woncanConnected = accessories.contains { $0.protocolStrings.contains(LiteSurveyPlugin.woncanProtocol) }
         nativeLog("debug", "startScan #\(scanRequestCount): woncan accessory known to system=\(woncanConnected), "
             + "connected accessories: \(describeAccessories(accessories))")
+        provideAppDelegateWindow()
         manager?.startScan()
         let result = CDVPluginResult(status: .ok,
                                      messageAs: [
@@ -157,6 +159,25 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
                                         "connectedAccessories": accessories.map(describe)
                                      ] as [String: Any])
         self.commandDelegate.send(result, callbackId: command.callbackId)
+    }
+
+    /// The system's accessory picker (shown by the SDK) does not appear in apps with the UIScene
+    /// lifecycle, which cordova-ios 8 uses: the app delegate then has no window. Handing it the
+    /// window of the web view restores what the picker found before the scene lifecycle.
+    private func provideAppDelegateWindow() {
+        guard let appDelegate = UIApplication.shared.delegate as? CDVAppDelegate else {
+            nativeLog("warn", "App delegate is no CDVAppDelegate; the accessory picker may not appear")
+            return
+        }
+        if appDelegate.window != nil {
+            return
+        }
+        guard let window = self.webView?.window ?? self.viewController?.view.window else {
+            nativeLog("warn", "No window found for the accessory picker; it may not appear")
+            return
+        }
+        appDelegate.window = window
+        nativeLog("info", "App delegate had no window (UIScene lifecycle); set it for the accessory picker")
     }
 
     @objc(stopScan:)
