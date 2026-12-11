@@ -1,0 +1,3 @@
+# The plugin has no npm dependencies; a lockfile only appears when npm is run here by accident.
+package-lock.json
+node_modules/

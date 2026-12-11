@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plugin id="cordova-plugin-woncan-litesurvey"
-        version="1.3.2"
+        version="1.4.0"
         xmlns="http://apache.org/cordova/ns/plugins/1.0"
         xmlns:ios="http://apache.org/cordova/ns/plugins/1.0/ios">
 
   <name>Woncan LiteSurvey Plugin</name>
   <description>Cordova plugin to access LiteSurvey SDK for GNSS devices</description>
   <license>MIT</license>
+
+  <!-- cordova-ios 8 sets SWIFT_VERSION itself; older platforms would need it from the app. -->
+  <engines>
+    <engine name="cordova-ios" version=">=8.0.0" />
+  </engines>
 
   <!-- JS API -->
   <js-module src="www/litesurvey.js" name="LiteSurvey">
@@ -22,8 +27,10 @@
         </feature>
     </config-file>
 
-    <!-- Framework with Embed & Sign -->
-    <framework src="src/ios/LiteSurvey.framework" custom="true" embed="true" />
+    <!-- Woncan SDK, embedded and signed. The XCFramework wraps the vendor's device-only
+         framework unchanged: Xcode links it for devices and leaves it out of iOS Simulator
+         builds, where the plugin compiles as a stub (see `#if canImport(LiteSurvey)`). -->
+    <framework src="src/ios/LiteSurvey.xcframework" custom="true" embed="true" />
     <framework src="ExternalAccessory.framework" />
 
     <!-- Swift-Code -->
@@ -31,19 +38,7 @@
     <source-file src="src/ios/LiteSurveyManager.swift" />
     <source-file src="src/ios/ScanStatus.swift" />
     <source-file src="src/ios/NtripAccount.swift" />
-    <source-file src="src/ios/NtripConnectionTester.swift" />
     <source-file src="src/ios/LiteSurveyManagerDelegate.swift" />
-
-    <!-- Bridging Header -->
-    <source-file src="src/ios/DisyExternalGPSApp-Bridging-Header.h" />
-
-    <!-- AppTransportSecurity for debug -->
-    <config-file target="*-Info.plist" parent="NSAppTransportSecurity">
-      <dict>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
-      </dict>
-    </config-file>
 
     <!-- External Accessory Protocol -->
     <config-file target="*-Info.plist" parent="UISupportedExternalAccessoryProtocols">
@@ -58,8 +53,6 @@
         <string>external-accessory</string>
       </array>
     </config-file>
-    
-    <hook type="after_platform_add" src="hooks/after_platform_add/set-swift-version.js" />
 
   </platform>
 </plugin>

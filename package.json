@@ -1,12 +1,19 @@
 {
   "name": "cordova-plugin-woncan-litesurvey",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "description": "Cordova plugin for LiteSurvey GNSS SDK",
   "cordova": {
     "id": "cordova-plugin-woncan-litesurvey",
     "platforms": [
       "ios"
     ]
+  },
+  "engines": {
+    "cordovaDependencies": {
+      "1.4.0": {
+        "cordova-ios": ">=8.0.0"
+      }
+    }
   },
   "keywords": [
     "ecosystem:cordova",

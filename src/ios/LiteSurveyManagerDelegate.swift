@@ -1,3 +1,4 @@
+#if canImport(LiteSurvey)
 import LiteSurvey
 
 protocol LiteSurveyManagerDelegate: AnyObject {
@@ -13,3 +14,4 @@ protocol LiteSurveyManagerDelegate: AnyObject {
     func ntripConnectionStatusDidChange(_ status: NtripConnectionStatus)
     func ntripConnectionDidFail(_ errorMessage: String)
 }
+#endif

@@ -1,6 +1,7 @@
 import Foundation
+
+#if canImport(LiteSurvey)
 import LiteSurvey
-import CoreLocation
 import ExternalAccessory
 
 @objc(LiteSurveyPlugin)
@@ -11,7 +12,6 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
 
     var manager: LiteSurveyManager?
     var eventCallbackId: String?
-    private var activeNtripConnectionTests: [String: NtripConnectionTester] = [:]
     private var accessoryObservers: [NSObjectProtocol] = []
     private var scanRequestCount = 0
     /// Log events produced before JS registered its listener; flushed on registerEventListener.
@@ -141,16 +141,6 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
 
     // MARK: - Commands
 
-    @objc(setSimulationMode:)
-    func setSimulationMode(_ command: CDVInvokedUrlCommand) {
-        let sim = command.arguments[0] as? Bool ?? false
-        manager?.isSimulationMode = sim
-
-        let result = CDVPluginResult(status: .ok,
-                                     messageAs: "Simulation mode set to \(sim)")
-        self.commandDelegate.send(result, callbackId: command.callbackId)
-    }
-
     @objc(startScan:)
     func startScan(_ command: CDVInvokedUrlCommand) {
         scanRequestCount += 1
@@ -184,42 +174,15 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
 
-    @objc(getDiagnostics:)
-    func getDiagnostics(_ command: CDVInvokedUrlCommand) {
-        var diagnostics = manager?.diagnosticsSnapshot ?? [:]
-        diagnostics["scanRequestCount"] = scanRequestCount
-        diagnostics["connectedAccessories"] = connectedAccessories().map(describe)
-        let result = CDVPluginResult(status: .ok, messageAs: diagnostics)
-        self.commandDelegate.send(result, callbackId: command.callbackId)
-    }
-
     @objc(setNtripConfig:)
     func setNtripConfig(command: CDVInvokedUrlCommand) {
         if let dict = command.arguments.first as? [String: Any] {
             let config = ntripAccount(from: dict)
             manager?.ntripAccount = config
-            manager?.saveNtripAccount()
             self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
         } else {
             self.commandDelegate.send(CDVPluginResult(status: .error, messageAs: "Invalid config"), callbackId: command.callbackId)
         }
-    }
-
-    @objc(getNtripConfig:)
-    func getNtripConfig(command: CDVInvokedUrlCommand) {
-        manager?.loadNtripAccount()
-        guard let config = manager?.ntripAccount else {
-            self.commandDelegate.send(CDVPluginResult(status: .error, messageAs: "No config"), callbackId: command.callbackId)
-            return
-        }
-        let dict: [String: Any] = [
-            "address": config.address,
-            "port": config.port,
-            "mountpoint": config.mountpoint,
-            "username": config.username,
-            "password": config.password
-        ]
-        self.commandDelegate.send(CDVPluginResult(status: .ok, messageAs: dict), callbackId: command.callbackId)
     }
 
     @objc(startNtrip:)
@@ -234,37 +197,6 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
     }
 
-    @objc(testNtripConnection:)
-    func testNtripConnection(command: CDVInvokedUrlCommand) {
-        guard let dict = command.arguments.first as? [String: Any] else {
-            self.commandDelegate.send(
-                CDVPluginResult(status: .error, messageAs: [
-                    "ok": false,
-                    "stage": "config",
-                    "message": "Invalid config"
-                ]),
-                callbackId: command.callbackId
-            )
-            return
-        }
-
-        let config = ntripAccount(from: dict)
-        let options = command.arguments.count > 1 ? command.arguments[1] as? [String: Any] : nil
-        let tester = NtripConnectionTester()
-        activeNtripConnectionTests[command.callbackId] = tester
-
-        tester.testConnection(config: config, options: options) { [weak self] result, ok in
-            guard let self else { return }
-
-            let pluginResult = CDVPluginResult(
-                status: ok ? .ok : .error,
-                messageAs: result
-            )
-            self.commandDelegate.send(pluginResult, callbackId: command.callbackId)
-            self.activeNtripConnectionTests.removeValue(forKey: command.callbackId)
-        }
-    }
-
     @objc(stopNtrip:)
     func stopNtrip(command: CDVInvokedUrlCommand) {
         manager?.stopNtrip()
@@ -276,15 +208,6 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         manager?.disconnect()
         let result = CDVPluginResult(status: .ok,
                                      messageAs: ["message": "disconnect called"])
-        self.commandDelegate.send(result, callbackId: command.callbackId)
-    }
-
-    @objc(enableSimulation:)
-    func enableSimulation(_ command: CDVInvokedUrlCommand) {
-        let enabled = command.arguments[0] as? Bool ?? false
-        manager?.isSimulationMode = enabled
-        let result = CDVPluginResult(status: .ok,
-                                     messageAs: "Simulation \(enabled)")
         self.commandDelegate.send(result, callbackId: command.callbackId)
     }
 
@@ -421,3 +344,69 @@ class LiteSurveyPlugin: CDVPlugin, LiteSurveyManagerDelegate {
         )
     }
 }
+
+#else
+
+/// Stand-in for builds without the LiteSurvey SDK. The SDK ships a device slice only, so this
+/// is what iOS Simulator builds get: the app starts and builds, a receiver cannot be connected.
+@objc(LiteSurveyPlugin)
+class LiteSurveyPlugin: CDVPlugin {
+
+    private static let unavailableMessage = "The LiteSurvey SDK is not part of this build (iOS Simulator)."
+
+    private func succeed(_ command: CDVInvokedUrlCommand) {
+        self.commandDelegate.send(CDVPluginResult(status: .ok), callbackId: command.callbackId)
+    }
+
+    private func fail(_ command: CDVInvokedUrlCommand) {
+        self.commandDelegate.send(
+            CDVPluginResult(status: .error, messageAs: LiteSurveyPlugin.unavailableMessage),
+            callbackId: command.callbackId
+        )
+    }
+
+    @objc(startScan:)
+    func startScan(_ command: CDVInvokedUrlCommand) {
+        fail(command)
+    }
+
+    @objc(stopScan:)
+    func stopScan(_ command: CDVInvokedUrlCommand) {
+        succeed(command)
+    }
+
+    @objc(getConnectedAccessories:)
+    func getConnectedAccessories(_ command: CDVInvokedUrlCommand) {
+        self.commandDelegate.send(CDVPluginResult(status: .ok, messageAs: [Any]()), callbackId: command.callbackId)
+    }
+
+    @objc(setNtripConfig:)
+    func setNtripConfig(command: CDVInvokedUrlCommand) {
+        succeed(command)
+    }
+
+    @objc(startNtrip:)
+    func startNtrip(command: CDVInvokedUrlCommand) {
+        fail(command)
+    }
+
+    @objc(stopNtrip:)
+    func stopNtrip(command: CDVInvokedUrlCommand) {
+        succeed(command)
+    }
+
+    @objc(disconnect:)
+    func disconnect(_ command: CDVInvokedUrlCommand) {
+        succeed(command)
+    }
+
+    @objc(registerEventListener:)
+    func registerEventListener(_ command: CDVInvokedUrlCommand) {
+        // No events will ever be sent; the callback is only kept open.
+        let keepAliveResult: CDVPluginResult = CDVPluginResult(status: .noResult)
+        keepAliveResult.setKeepCallbackAs(true)
+        self.commandDelegate.send(keepAliveResult, callbackId: command.callbackId)
+    }
+}
+
+#endif

@@ -1,39 +1,26 @@
-import Combine
-import CoreLocation
+#if canImport(LiteSurvey)
+import Foundation
 import LiteSurvey
-import UIKit
 
 /// Thin wrapper around the Woncan LiteSurvey SDK.
 ///
 /// Deliberately contains no business logic of its own: it forwards the SDK delegate
 /// callbacks to `LiteSurveyManagerDelegate` and adds diagnostics (log forwarding and
 /// counters) so the app can analyse connection behaviour from its own log file.
-class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
-    
-    @Published var devices: [LiteSurveyDeviceInfoModel] = []
-    @Published var selectedDevice: LiteSurveyDeviceInfoModel? = nil
-    @Published var status: ScanStatus = .idle
-    @Published var locationDescription: String = "No location data"
-    @Published var isUsingExternalGNSS: Bool = false
-    @Published var isSimulationMode: Bool = false
-    @Published var isNtripActive: Bool = false
-    @Published var externalGnssEnabled: Bool = false {
-        didSet {
-            log("info", "externalGnssEnabled changed to \(externalGnssEnabled)")
-            if !externalGnssEnabled {
-                stopNtrip()
-                isUsingExternalGNSS = false
-            }
-        }
-    }
+///
+/// Only compiled where the SDK is available. The SDK ships a device slice only, so
+/// simulator builds get the stub in `LiteSurveyCordovaPlugin.swift` instead.
+class LiteSurveyManager: NSObject, LiteSurveyDeviceDelegate {
 
-    
-    @Published var ntripAccount: NtripAccount = NtripAccount(address: "", port: 0, mountpoint: "", username: "", password: "")
-    
+    private(set) var status: ScanStatus = .idle
+    private(set) var isNtripActive = false
+
+    /// Held in memory only. The app hands the access data over on every start; it must
+    /// never be written to the Documents directory, which is visible in the Files app.
+    var ntripAccount = NtripAccount(address: "", port: 0, mountpoint: "", username: "", password: "")
+
     private var liteSurveyInterface: LiteSurveyDeviceInterface?
-    private var simulationTimer: Timer?
     weak var delegate: LiteSurveyManagerDelegate?
-    private var lastDeviceInfo: LiteSurveyDeviceInfoModel?
 
     /// Receives every native log line (level, message) so the plugin can forward it to JS.
     var logHandler: ((String, String) -> Void)?
@@ -57,10 +44,8 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     override init() {
         super.init()
         liteSurveyInterface = LiteSurveyDeviceInterface(delegate: self)
-        log("info", "Initialized, SDK interface created")
-        
-        ensureInitialNtripConfig()
-        loadNtripAccount()
+        log("debug", "Initialized, SDK interface created")
+        removeLegacyNtripConfigFile()
     }
 
     // MARK: - Logging
@@ -90,77 +75,28 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         ]
     }
     
-    // MARK: - Copy initial config from Bundle to Documents (only if missing)
-    private func ensureInitialNtripConfig() {
-        let filename = "ntrip_config.json"
-        guard let docsUrl = getDocumentsDirectory()?.appendingPathComponent(filename) else {
-            log("warn", "Documents directory not found")
+    // MARK: - NTRIP account
+
+    /// Plugin versions up to 1.3.2 stored the NTRIP account, including the password, as plain
+    /// JSON in the Documents directory. Remove what an earlier version left behind.
+    private func removeLegacyNtripConfigFile() {
+        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ntrip_config.json"),
+              FileManager.default.fileExists(atPath: url.path) else {
             return
         }
-        
-        if !FileManager.default.fileExists(atPath: docsUrl.path) {
-            if let bundleUrl = Bundle.main.url(forResource: "ntrip_config", withExtension: "json") {
-                do {
-                    try FileManager.default.copyItem(at: bundleUrl, to: docsUrl)
-                    log("info", "Initial NTRIP config copied from Bundle to Documents")
-                } catch {
-                    log("error", "Failed to copy config from Bundle: \(error)")
-                }
-            } else {
-                log("debug", "No ntrip_config.json found in Bundle")
-            }
-        } else {
-            log("debug", "NTRIP config already exists in Documents")
-        }
-    }
-    
-    // MARK: - Load NTRIP config
-    func loadNtripAccount() {
-        let filename = "ntrip_config.json"
-        guard let url = getDocumentsDirectory()?.appendingPathComponent(filename) else {
-            log("warn", "Documents directory not found")
-            return
-        }
-        
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            log("debug", "No existing NTRIP config found in Documents")
-            return
-        }
-        
+
         do {
-            let data = try Data(contentsOf: url)
-            let loadedAccount = try JSONDecoder().decode(NtripAccount.self, from: data)
-            self.ntripAccount = loadedAccount
-            log("debug", "NTRIP account loaded from Documents: \(describe(loadedAccount))")
+            try FileManager.default.removeItem(at: url)
+            log("info", "Removed NTRIP config file of an earlier plugin version from the Documents directory")
         } catch {
-            log("error", "Failed to load or decode NTRIP account: \(error)")
+            log("error", "Failed to remove the NTRIP config file of an earlier plugin version: \(error)")
         }
-    }
-    
-    // MARK: - Save NTRIP config
-    func saveNtripAccount() {
-        let filename = "ntrip_config.json"
-        guard let url = getDocumentsDirectory()?.appendingPathComponent(filename) else {
-            log("warn", "Documents directory not found")
-            return
-        }
-        
-        do {
-            let data = try JSONEncoder().encode(ntripAccount)
-            try data.write(to: url)
-            log("debug", "NTRIP account saved: \(describe(ntripAccount))")
-        } catch {
-            log("error", "Failed to save NTRIP account: \(error)")
-        }
-    }
-    
-    private func getDocumentsDirectory() -> URL? {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
     }
 
-    /// Account description without the password, safe for log files.
+    /// Caster and mount point only: user name and password never reach a log file.
     private func describe(_ account: NtripAccount) -> String {
-        return "\(account.address):\(account.port)/\(account.mountpoint) user=\(account.username)"
+        return "\(account.address):\(account.port)/\(account.mountpoint)"
     }
     
     // MARK: - External GNSS Handling
@@ -178,9 +114,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         }
         let accountModel = ntripAccountModel(from: ntripAccount)
         liteSurveyInterface?.startNtripConnection(accountModel, transmitNmeaPosition: true)
-        DispatchQueue.main.async {
-            self.isNtripActive = true
-        }
+        isNtripActive = true
         return true
     }
     
@@ -188,9 +122,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         ntripStopCount += 1
         log("info", "stopNtrip #\(ntripStopCount) (status=\(status.rawValue), isNtripActive=\(isNtripActive))")
         liteSurveyInterface?.stopNtripConnection()
-        DispatchQueue.main.async {
-            self.isNtripActive = false
-        }
+        isNtripActive = false
     }
 
     // MARK: - Disconnect
@@ -211,40 +143,17 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     
     // MARK: - Scan & Connect
     func startScan() {
-        log("info", "startScan requested (status=\(status.rawValue), simulation=\(isSimulationMode))")
-        if isSimulationMode {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                let fakeDevices = [
-                    self.createFakeDevice(named: "FakeLiteSurvey-XYZ"),
-                    self.createFakeDevice(named: "FakeLiteSurvey-1234")
-                ]
-                
-                if let first = fakeDevices.first {
-                    self.lastDeviceInfo = first
-                    self.delegate?.deviceDidConnect(first, deviceInfoCount: 1)
-                    self.startFakeLocationUpdates()
-                }
-            }
-        } else {
-            DispatchQueue.main.async {
-                self.liteSurveyInterface?.startScan()
-            }
-            status = .scanning
+        log("debug", "startScan requested (status=\(status.rawValue))")
+        status = .scanning
+        DispatchQueue.main.async {
+            self.liteSurveyInterface?.startScan()
         }
     }
-    
+
     func stopScan() {
-        log("info", "stopScan requested (status=\(status.rawValue)) - note: the SDK has no stop API, only local state is reset")
-        // Simulation mode only: ending the fake session reports a disconnect. Outside of
-        // simulation this must not happen, a cancelled scan never had a session.
-        if isSimulationMode || simulationTimer != nil {
-            stopFakeScan()
-        }
-        
-        // real mode
+        // The SDK has no API to stop a scan; only the local state is reset.
+        log("debug", "stopScan requested (status=\(status.rawValue))")
         status = .idle
-        isUsingExternalGNSS = false
-        locationDescription = "No location data"
     }
 
     // MARK: - LiteSurveyDeviceDelegate
@@ -258,14 +167,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         lastSatelliteLogAt = nil
         lastSatelliteEventAt = nil
         log("info", "SDK deviceDidConnect #\(sdkConnectCount) (previous status=\(status.rawValue))")
-        DispatchQueue.main.async {
-            self.status = .connected
-            self.isUsingExternalGNSS = true
-            
-            if self.externalGnssEnabled {
-                self.startNtrip();
-            }
-        }
+        status = .connected
         delegate?.sdkDeviceDidConnect(connectCount: sdkConnectCount)
     }
 
@@ -273,19 +175,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         sdkDisconnectCount += 1
         log("info", "SDK deviceDidDisconnect #\(sdkDisconnectCount) after \(elapsedSessionMs()) ms "
             + "(status=\(status.rawValue), isNtripActive=\(isNtripActive), locations=\(locationCount), nmea=\(nmeaCount))")
-        DispatchQueue.main.async {
-            self.status = .idle
-            self.isUsingExternalGNSS = false
-            self.selectedDevice = nil
-            self.lastDeviceInfo = nil
-            self.devices.removeAll()
-            self.locationDescription = "No location data"
-            
-            if self.externalGnssEnabled {
-                self.log("info", "External GNSS still enabled -> restarting scan for reconnection")
-                self.startScan()
-            }
-        }
+        status = .idle
         delegate?.deviceDidDisconnect(diagnostics: diagnosticsSnapshot)
     }
 
@@ -300,27 +190,18 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
             log("debug", "Location #\(locationCount): fix=\(location.fixStatus.rawValue), accuracy=\(location.horizontalAccuracy) m, "
                 + "satsInUse=\(location.numSatsInUse), diffAge=\(location.diffDataDelaySeconds) s")
         }
-        DispatchQueue.main.async {
-            self.locationDescription = """
-            [\(self.isSimulationMode ? "SIMULATION" : "REAL DEVICE"): \(self.selectedDevice?.productName ?? "Unknown")]
-            Lat: \(location.coordinate.latitude)
-            Lon: \(location.coordinate.longitude)
-            Alt: \(String(format: "%.2f", location.altitude)) m
-            Accuracy: ±\(String(format: "%.2f", location.horizontalAccuracy)) m
-            """
-        }
         delegate?.didReceiveLocation(location)
     }
 
     func didReceiveDeviceInfo(_ deviceInfo: LiteSurveyDeviceInfoModel!) {
         deviceInfoCount += 1
-        log("info", "SDK didReceiveDeviceInfo #\(deviceInfoCount) in this session: "
+        // The SDK may deliver the device info several times per session; the first one is the news.
+        log(deviceInfoCount == 1 ? "info" : "debug", "SDK didReceiveDeviceInfo #\(deviceInfoCount) in this session: "
             + "product=\(deviceInfo.productName), model=\(deviceInfo.deviceModel), id=\(deviceInfo.deviceId), "
             + "serial=\(deviceInfo.serialNumber), firmware=\(deviceInfo.firmwareVersion), hardware=\(deviceInfo.hardwareVersion)")
+        let count = deviceInfoCount
         DispatchQueue.main.async {
-            self.selectedDevice = deviceInfo
-            self.lastDeviceInfo = deviceInfo
-            self.delegate?.deviceDidConnect(deviceInfo, deviceInfoCount: self.deviceInfoCount)
+            self.delegate?.deviceDidConnect(deviceInfo, deviceInfoCount: count)
         }
     }
 
@@ -359,7 +240,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
         lastSatelliteLogAt = now
 
         let usedCount = satelliteInfoList.filter { $0.usedInFix }.count
-        log("info", "Satellites: \(satelliteInfoList.count) in view, \(usedCount) used in fix "
+        log("debug", "Satellites: \(satelliteInfoList.count) in view, \(usedCount) used in fix "
             + "(fix=\(lastFixStatus.rawValue), sessionElapsedMs=\(elapsedSessionMs()))")
 
         // One line per constellation: id, '*' if used in fix, azimuth/elevation, C/N0 in dBHz per signal.
@@ -377,7 +258,7 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
                         + "el\(String(format: "%.0f", satellite.elevationDegrees)) [\(signals)]"
                 }
             let usedInSystem = satellites.filter { $0.usedInFix }.count
-            log("info", "Sat \(LiteSurveyManager.systemName(systemRaw)) \(usedInSystem)/\(satellites.count): "
+            log("debug", "Sat \(LiteSurveyManager.systemName(systemRaw)) \(usedInSystem)/\(satellites.count): "
                 + entries.joined(separator: "; "))
         }
     }
@@ -395,11 +276,13 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
     }
 
     func didReceiveBatteryInfo(_ batteryInfo: BatteryInfoModel!) {
-        // Reported every few seconds; only changes of the charge level are worth an INFO line.
+        // Reported every few seconds; only changes of the charge level are logged at all.
         let level = Int(batteryInfo.percentageRemaining)
         let changed = level != lastBatteryLevel
         lastBatteryLevel = level
-        log(changed ? "info" : "debug", "Battery: \(batteryInfo.percentageRemaining)% charger=\(batteryInfo.chargerConnected) charging=\(batteryInfo.isCharging)")
+        if changed {
+            log("debug", "Battery: \(batteryInfo.percentageRemaining)% charger=\(batteryInfo.chargerConnected) charging=\(batteryInfo.isCharging)")
+        }
         let chargerConnected = batteryInfo.chargerConnected
         let isCharging = batteryInfo.isCharging
         DispatchQueue.main.async {
@@ -421,42 +304,5 @@ class LiteSurveyManager: NSObject, ObservableObject, LiteSurveyDeviceDelegate {
             self.delegate?.ntripConnectionDidFail(errorMessage)
         }
     }
-
-    // MARK: - Simulation
-    private func createFakeDevice(named name: String) -> LiteSurveyDeviceInfoModel {
-        let fakeDevice = LiteSurveyDeviceInfoModel()
-        fakeDevice.setValue(name, forKey: "productName")
-        fakeDevice.setValue("LSG-5840", forKey: "deviceModel")
-        fakeDevice.setValue("SIM-\(Int.random(in: 1000...9999))", forKey: "deviceId")
-        fakeDevice.setValue("SN-\(Int.random(in: 100000...999999))", forKey: "serialNumber")
-        fakeDevice.setValue("1.0.0", forKey: "firmwareVersion")
-        fakeDevice.setValue("1.0", forKey: "hardwareVersion")
-        return fakeDevice
-    }
-
-    private func stopFakeScan() {
-        simulationTimer?.invalidate()
-        simulationTimer = nil
-        deviceDidDisconnect()
-    }
-    
-    private func startFakeLocationUpdates() {
-        simulationTimer?.invalidate()
-        simulationTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-            let fakeCoordinate = CLLocationCoordinate2D(
-                latitude: 48.13743 + Double.random(in: -0.0001...0.0001),
-                longitude: 11.57549 + Double.random(in: -0.0001...0.0001)
-            )
-            
-            let fakeLocation = LiteSurveyLocationModel(
-                coordinate: fakeCoordinate,
-                altitude: 520.0 + Double.random(in: -1.0...1.0),
-                horizontalAccuracy: 0.3,
-                verticalAccuracy: 0.5,
-                timestamp: Date()
-            )
-            
-            self.didReceiveLocation(fakeLocation)
-        }
-    }
 }
+#endif
